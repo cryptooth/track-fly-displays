@@ -13,9 +13,10 @@ TEXT = "0x20-0x7E,0xA0-0x17F,0x2013-0x2014,0x2018-0x201D,0x2022,0x2026"
 #        name          file                 size  ranges
 FONTS = [
     ("F_TITLE",  "KodeMonoBold.ttf",    24, TEXT),
+    ("F_HEAD",   "KodeMonoBold.ttf",    19, TEXT),
     ("F_SUB",    "KodeMonoRegular.ttf", 17, TEXT),
     ("F_META",   "KodeMonoRegular.ttf", 13, TEXT),
-    ("F_CLOCK",  "KodeMonoRegular.ttf", 76, "0x20,0x30-0x3A"),
+    ("F_CLOCK",  "KodeMonoRegular.ttf", 96, "0x20,0x30-0x3A"),
 ]
 
 def convert(ttf, size, ranges):

@@ -32,9 +32,10 @@ static bool ili() { return cfg.panel == 0 || cfg.panel == 2; }
 static uint8_t gamNow = 0xFF;             // colour tuning the panel was set up with
 
 static uint8_t madctl() {
-  // ILI9341 portrait: MX (mirror columns) + BGR. ST7789: plain RGB. Landscape glass: MV.
-  // ST7789 on landscape glass also needs MX, or the picture comes out mirrored.
-  uint8_t m = cfg.panel == 3 ? 0x60 : cfg.panel == 2 ? 0x20 : cfg.panel == 1 ? 0x00 : 0x40;
+  // CYD: the picture is 320x240 landscape on 240x320 glass, so rows and columns are
+  // swapped (MV). ILI9341: MV (+ BGR below). ST7789: MV + MX. Panels 2 / 3 (glass that is
+  // already 320x240): no swap.
+  uint8_t m = cfg.panel == 3 ? 0x40 : cfg.panel == 2 ? 0x00 : cfg.panel == 1 ? 0x60 : 0x20;
   if (cfg.flip) m ^= 0xC0;                 // MY + MX: 180 degrees
   if (cfg.bgr != ili()) m |= 0x08;         // ILI9341 panels are BGR, ST7789 RGB; the setting swaps it
   return m;

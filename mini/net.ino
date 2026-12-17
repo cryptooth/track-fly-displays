@@ -20,15 +20,6 @@ static uint32_t connectStart = 0, showMainAt = 0, lastRetry = 0;
 bool wifiReady() { return netMode == NET_STA && WiFi.status() == WL_CONNECTED; }
 bool netInSetup() { return netMode == NET_AP; }
 
-// "192.168.1.20:8765/now?x" -> "http://192.168.1.20:8765"
-String feedBase() {
-  String u = cfg.feed; u.trim();
-  if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://" + u;
-  int s = u.indexOf('/', u.indexOf("//") + 2);
-  if (s > 0) u = u.substring(0, s);
-  return u;
-}
-
 static String sanitizeHost(String s) {
   s.toLowerCase();
   String o;
@@ -67,7 +58,7 @@ static void startMdns() {
 static void sendPage(PGM_P page) {
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, "text/html; charset=utf-8", "");
-  String fw = FW_VERSION, feed = feedBase();
+  String fw = FW_VERSION, feed = feedSaved();
   size_t len = strlen_P(page), at = 0;
   char buf[513];
   while (at < len) {
@@ -179,7 +170,7 @@ void netSaveWifi(const String &ssid, const String &pass) {
 static void handleWifiSave() {
   String ssid = server.arg("ssid");
   if (!ssid.length()) { server.send(400, "text/plain", "network name is empty"); return; }
-  if (server.hasArg("feed") && server.arg("feed").length()) { cfg.feed = server.arg("feed"); settingsSave(); }
+  if (server.hasArg("feed") && server.arg("feed").length()) { feedChosen(server.arg("feed"), "", false); settingsSave(); }
   server.send(200, "text/plain", "OK");
   delay(300);
   netSaveWifi(ssid, server.arg("pass"));
@@ -200,7 +191,16 @@ static void handleState() {
   doc["ip"] = WiFi.localIP().toString();
   doc["ssid"] = WiFi.SSID();
   doc["rssi"] = WiFi.RSSI();
-  doc["feed"] = feedBase();
+  doc["feed"] = feedSaved();            // the primary's address
+  doc["active"] = feedBase();           // the one read now (a backup while the primary is away)
+  doc["primary"] = cfg.primary;
+  doc["backup"] = feedBackupName();
+  doc["searching"] = feedSearching();
+  {
+    TfFound fl[6]; int fc = feedFound(fl, 6);
+    JsonArray fa = doc["found"].to<JsonArray>();   // Track Fly instances seen by the last search
+    for (int k = 0; k < fc; k++) { JsonObject f = fa.add<JsonObject>(); f["name"] = fl[k].name; f["url"] = fl[k].base; }
+  }
   doc["zone"] = cfg.zone;
   doc["source"] = cfg.source;
   doc["bright"] = cfg.bright;
@@ -246,7 +246,8 @@ static void handleState() {
 
 static void handleSettings() {
   if (!requireAuth()) return;
-  if (server.hasArg("feed"))   { cfg.feed = server.arg("feed"); cfg.feed.trim(); }
+  if (server.hasArg("search")) { feedSearch(); server.send(200, "text/plain", "OK"); return; }
+  if (server.hasArg("feed"))   feedChosen(server.arg("feed"), server.arg("primary"), server.hasArg("primary"));
   if (server.hasArg("zone"))   { cfg.zone = server.arg("zone"); cfg.zone.trim(); }
   if (server.hasArg("source")) cfg.source = server.arg("source");
   if (server.hasArg("bright")) cfg.bright = constrain(server.arg("bright").toInt(), 0, 3);
@@ -439,13 +440,7 @@ void netLoop() {
       break;
     case NET_STA: {
       if (showMainAt && millis() > showMainAt) { showMainAt = 0; uiShowMain(); }
-      String found;
-      if (feedTakeDiscovered(found)) {   // Track Fly moved (new Mac IP): follow it
-        cfg.feed = found;
-        settingsSave();
-        feedKick();
-        uiToast("Track Fly at " + found.substring(7));
-      }
+      feedApplyDiscovery();   // a search found the primary elsewhere, or a backup
     }
       break;
     default: break;

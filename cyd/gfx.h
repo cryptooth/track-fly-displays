@@ -1,13 +1,13 @@
-// 240x320 colour drawing in horizontal bands. The screen is never held whole in RAM
-// (no PSRAM): a frame is drawn band by band into one 240x40 RGB565 buffer,
+// 320x240 colour drawing in horizontal bands. The screen is never held whole in RAM
+// (no PSRAM): a frame is drawn band by band into one 320x40 RGB565 buffer,
 // and each band is sent only when it changed. Every primitive clips to the band, so the
 // same drawing code runs once per band. Plain C++, no Arduino: tools/preview.cpp renders
 // the same pixels to PNG on a computer.
 #pragma once
 #include <stdint.h>
 
-#define GFX_W 240
-#define GFX_H 320
+#define GFX_W 320
+#define GFX_H 240
 #define BAND_H 40
 
 struct Glyph { uint32_t off; uint16_t adv; uint8_t w, h; int8_t x, y; };   // adv in 1/16 px

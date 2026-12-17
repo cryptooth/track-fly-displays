@@ -1,17 +1,16 @@
-// Screen layouts, 240x320 portrait. Visual language of the Track Fly icon: a row of LED
-// dots on a dark ground, one orange dot lifted out of the line.
+// Screen layouts, 320x240 landscape (the CYD lying in its box). Visual language of the
+// Track Fly icon: a row of LED dots on a dark ground, one orange dot lifted out of the line.
 //
-//   ┌────────────────────────┐
-//   │ ROON · KITCHEN · 3/12  │  top line
-//   │     ┌────────────┐     │
-//   │     │   cover    │     │  160 x 160
-//   │     └────────────┘     │
-//   │ Title, scrolls         │
-//   │ Artist                 │
-//   │ Album                  │
-//   │ ●●●●●●●●○○○○○○○○○○○○   │  played dots lit, the playhead lifted (orange)
-//   │ 1:23             4:05  │
-//   └────────────────────────┘
+//   ┌──────────────────────────────────────┐
+//   │ ┌────────────┐  ROON · KITCHEN · 3/12 │  meta line
+//   │ │            │  Title, big,           │  wraps over up to 3 lines
+//   │ │   cover    │  in bold               │  (smaller bold when longer)
+//   │ │  160x160   │  Artist                │
+//   │ │            │  Album                 │
+//   │ └────────────┘                        │
+//   │  ●●●●●●●●●●●●●●○○○○○○○○○○○○○○○○○○○    │  29 dots: played lit, playhead lifted (orange)
+//   │  1:23           21:47            4:05 │  elapsed · time of day · length
+//   └──────────────────────────────────────┘
 #include "screens.h"
 #include "gfx.h"
 #include "fonts.h"
@@ -94,7 +93,8 @@ static void marquee(const Font &f, int x0, int x1, int baseline, const char *s, 
 }
 
 // ---------- dots ----------
-static const int ROW_DOTS = 20, ROW_PITCH = 11, ROW_X0 = 15, ROW_Y = 285;
+static const int ROW_DOTS = 29, ROW_PITCH = 10, ROW_X0 = 20, ROW_Y = 200;
+static const int COL_X = 182, COL_R = GFX_W - MARGIN;   // text column right of the cover
 
 static void dotRow(const Now &n, uint32_t ms) {
   if (!gfx::rowsVisible(ROW_Y - 12, ROW_Y + 6)) return;
@@ -108,7 +108,7 @@ static void dotRow(const Now &n, uint32_t ms) {
     gfx::dot(x, ROW_Y, 2, lit ? P.tx : P.slot);
   }
   int x = ROW_X0 + head * ROW_PITCH;
-  if (n.playing) gfx::dot(x, ROW_Y - 6, 3, P.acc);   // lifted out of the row
+  if (n.playing) gfx::dot(x, ROW_Y - 7, 3, P.acc);   // lifted out of the row
   else gfx::ring(x, ROW_Y, 3, 1, P.acc);             // paused: back in the row, as a ring
 }
 
@@ -144,13 +144,65 @@ static void icon(uint8_t ic, int cx, int cy, int pitch, int r, uint16_t c) {
   }
 }
 
-// The Track Fly mark: a row of dots, one orange and lifted by `lift` px.
-static void mark(int cy, int pitch, int r, int lift) {
+// The Track Fly mark: a row of dots centred on cx, one orange and lifted by `lift` px.
+static void mark(int cx, int cy, int pitch, int r, int lift) {
   const int N = 7, LIFTED = 4;
-  int x0 = (GFX_W - (N - 1) * pitch) / 2;
+  int x0 = cx - (N - 1) * pitch / 2;
   for (int i = 0; i < N; i++)
     if (i != LIFTED) gfx::dot(x0 + i * pitch, cy, r, P.slot);
   gfx::dot(x0 + LIFTED * pitch, cy - lift, r, P.acc);
+}
+static void mark(int cy, int pitch, int r, int lift) { mark(GFX_W / 2, cy, pitch, r, lift); }
+
+// Lines a text needs when wrapped into w px (up to max + 1, to tell "too long").
+static int linesFor(const Font &f, const char *s, int w, int max) {
+  int lines = 0;
+  while (*s && lines <= max) {
+    while (*s == ' ') s++;
+    if (!*s) break;
+    int n = gfx::fitBytes(f, s, w, true);
+    if (n <= 0) n = 1;
+    s += n;
+    lines++;
+  }
+  return lines;
+}
+
+// Widest single word of s in font f (a word wider than the column gets cut mid-word).
+static int widestWord(const Font &f, const char *s) {
+  int best = 0;
+  char w[64];
+  while (*s) {
+    while (*s == ' ') s++;
+    int n = 0;
+    while (s[n] && s[n] != ' ') n++;
+    int m = n < 63 ? n : 63;
+    memcpy(w, s, m); w[m] = 0;
+    int px = gfx::textWidth(f, w);
+    if (px > best) best = px;
+    s += n;
+  }
+  return best;
+}
+
+// The meta line ("ROON · KITCHEN · 3/12") over up to two lines, broken only between its
+// " · " parts. Returns the lines used.
+static int metaLines(const char *s, int x, int baseline, int w, uint16_t c) {
+  if (gfx::textWidth(F_META, s) <= w) { gfx::text(F_META, x, baseline, s, c); return 1; }
+  static const char *SEP = " \xC2\xB7 ";
+  const char *best = nullptr;                          // the last separator that keeps line 1 in w
+  for (const char *p = strstr(s, SEP); p; p = strstr(p + 1, SEP)) {
+    char b[96]; int n = p - s < 95 ? p - s : 95;
+    memcpy(b, s, n); b[n] = 0;
+    if (gfx::textWidth(F_META, b) > w) break;
+    best = p;
+  }
+  if (!best) { fitted(F_META, x, baseline, s, c, w); return 1; }
+  char b[96]; int n = best - s < 95 ? best - s : 95;
+  memcpy(b, s, n); b[n] = 0;
+  gfx::text(F_META, x, baseline, b, c);
+  fitted(F_META, x, baseline + 16, best + strlen(SEP), c, w);
+  return 2;
 }
 
 // ---------- now playing ----------
@@ -160,9 +212,9 @@ static void cover(const Now &n) {
   else {
     gfx::roundRect(ART_X, ART_Y, ART, ART, 6, P.slot);
     // no cover (yet): the mark, small, in the middle
-    int x0 = ART_X + ART / 2 - 3 * 10;
-    for (int i = 0; i < 7; i++) if (i != 4) gfx::dot(x0 + i * 10, ART_Y + ART / 2 + 4, 2, P.dim);
-    gfx::dot(x0 + 40, ART_Y + ART / 2 - 2, 2, P.acc);
+    int x0 = ART_X + ART / 2 - 3 * 12;
+    for (int i = 0; i < 7; i++) if (i != 4) gfx::dot(x0 + i * 12, ART_Y + ART / 2 + 4, 3, P.dim);
+    gfx::dot(x0 + 48, ART_Y + ART / 2 - 4, 3, P.acc);
   }
   if (!n.playing) {   // pause mark over the dimmed cover
     int cx = ART_X + ART / 2, cy = ART_Y + ART / 2;
@@ -173,46 +225,62 @@ static void cover(const Now &n) {
 
 static void bottomRows(const Now &n, uint32_t ms) {
   if (n.dots) dotRow(n, ms);
-  if (gfx::rowsVisible(294, 316)) {
-    gfx::text(F_META, MARGIN, 308, n.elapsed, P.dim);
-    gfx::text(F_META, GFX_W - MARGIN - gfx::textWidth(F_META, n.total), 308, n.total, P.dim);
+  if (gfx::rowsVisible(214, 236)) {
+    gfx::text(F_SUB, MARGIN + 4, 230, n.elapsed, P.dim);
+    gfx::text(F_SUB, GFX_W - MARGIN - 4 - gfx::textWidth(F_SUB, n.total), 230, n.total, P.dim);
+    if (*n.clock) centered(F_SUB, 230, n.clock, P.tx);
+  }
+}
+
+// Title, artist and album stacked in a column [x, x + w), from the first baseline y,
+// down to yMax. The title takes the big bold font if it fits in two lines, otherwise a
+// smaller bold one over up to three; long ones end with an ellipsis.
+static void textStack(const Now &n, int x, int w, int y, int yMax) {
+  const Font *tf = &F_TITLE; int step = 29, maxL = 2;
+  if (linesFor(F_TITLE, n.title, w, 2) > 2 || widestWord(F_TITLE, n.title) > w) { tf = &F_HEAD; step = 24; maxL = 3; }
+  int artistL = *n.artist ? (linesFor(F_SUB, n.artist, w, 2) > 1 ? 2 : 1) : 0;
+  int albumL = *n.album ? 1 : 0;
+  // keep room for the artist and album: give up title lines first if it would not fit
+  while (maxL > 1 && y + (maxL - 1) * step + 8 + (artistL + albumL) * 22 > yMax) maxL--;
+  int l = wrapped(*tf, x, y, step, n.title, P.tx, w, maxL);
+  y += (l - 1) * step + 28;
+  if (artistL) {
+    if (y + (artistL - 1) * 22 + (albumL ? 22 : 0) > yMax) artistL = 1;
+    l = wrapped(F_SUB, x, y, 22, n.artist, P.tx, w, artistL);
+    y += l * 22;
+  }
+  if (albumL && y <= yMax) {
+    int al = (y + 22 <= yMax && linesFor(F_SUB, n.album, w, 2) > 1) ? 2 : 1;
+    wrapped(F_SUB, x, y, 22, n.album, P.dim, w, al);
   }
 }
 
 void nowPlaying(const Now &n, uint32_t ms) {
   gfx::clear(P.bg);
-  uint32_t t = ms - n.since;
-  if (gfx::rowsVisible(0, 22)) fitted(F_META, MARGIN, 15, n.metaL, n.playing ? P.dim : P.acc, GFX_W - 2 * MARGIN);
+  (void)n.since; (void)n.speed;
   if (n.art) {
     cover(n);
-    if (!n.lower) return;
-    if (gfx::rowsVisible(196, 228)) marquee(F_TITLE, MARGIN, GFX_W - MARGIN, 219, n.title, P.tx, t, n.speed);
-    if (gfx::rowsVisible(228, 250)) fitted(F_SUB, MARGIN, 243, n.artist, P.tx, GFX_W - 2 * MARGIN);
-    if (gfx::rowsVisible(250, 272)) fitted(F_SUB, MARGIN, 265, n.album, P.dim, GFX_W - 2 * MARGIN);
-    bottomRows(n, ms);
-    return;
+    if (n.lower && gfx::rowsVisible(0, 180)) {
+      int ml = metaLines(n.metaL, COL_X, 22, COL_R - COL_X, n.playing ? P.dim : P.acc);
+      textStack(n, COL_X, COL_R - COL_X, ml > 1 ? 70 : 56, 172);
+    }
+  } else if (gfx::rowsVisible(0, 184)) {
+    // No cover: the whole width for the words.
+    fitted(F_META, MARGIN + 4, 22, n.metaL, n.playing ? P.dim : P.acc, GFX_W - 2 * MARGIN - 8);
+    if (n.lower) textStack(n, MARGIN + 4, GFX_W - 2 * MARGIN - 8, 60, 172);
   }
-  // No cover: big wrapped text from the top.
-  int y = 66;
-  int l = wrapped(F_TITLE, MARGIN, y, 30, n.title, P.tx, GFX_W - 2 * MARGIN, 4);
-  y += l * 30 + 8;
-  if (*n.artist) { l = wrapped(F_SUB, MARGIN, y, 23, n.artist, P.tx, GFX_W - 2 * MARGIN, 2); y += l * 23 + 4; }
-  if (*n.album && y < 262) wrapped(F_SUB, MARGIN, y, 23, n.album, P.dim, GFX_W - 2 * MARGIN, y < 236 ? 2 : 1);
-  if (n.lower) bottomRows(n, ms);
+  bottomRows(n, ms);
 }
 
 // ---------- clock ----------
 void clock(const Clock &c, uint32_t ms) {
   gfx::clear(P.bg);
-  if (gfx::rowsVisible(90, 120)) mark(108, 14, 3, 7);
-  if (gfx::rowsVisible(120, 190)) centered(F_CLOCK, 186, c.time, P.tx);
-  if (gfx::rowsVisible(200, 230)) centered(F_SUB, 222, c.date, P.dim);
+  if (gfx::rowsVisible(20, 50)) mark(38, 14, 3, 7);
+  if (gfx::rowsVisible(60, 150)) centered(F_CLOCK, 140, c.time, P.tx);
+  if (gfx::rowsVisible(150, 182)) centered(F_SUB, 176, c.date, P.dim);
   if (!c.lower) return;
-  if (gfx::rowsVisible(234, 260)) {
-    int w = GFX_W - 2 * MARGIN;
-    fitted(F_META, MARGIN, 250, c.note, P.acc, w, true);
-  }
-  if (*c.news && gfx::rowsVisible(286, 316)) {
+  if (*c.note && gfx::rowsVisible(184, 206)) fitted(F_META, MARGIN, 200, c.note, P.acc, GFX_W - 2 * MARGIN, true);
+  if (*c.news && gfx::rowsVisible(208, 240)) {
     // continuous glide, no hold
     int w = gfx::textWidth(F_SUB, c.news);
     static const int pxs[] = {24, 40, 64};
@@ -220,69 +288,73 @@ void clock(const Clock &c, uint32_t ms) {
     int span = w + GAP;
     int off = (int)((uint64_t)ms * px / 1000 % span);
     for (int copy = 0; copy < 2 + GFX_W / span; copy++)
-      gfx::text(F_SUB, GFX_W - off + copy * span - GFX_W, 304, c.news, P.dim, 0, GFX_W);
-    gfx::fadeEdges(0, GFX_W, 286, 312, 18, 18, P.bg);
+      gfx::text(F_SUB, GFX_W - off + copy * span - GFX_W, 228, c.news, P.dim, 0, GFX_W);
+    gfx::fadeEdges(0, GFX_W, 210, 236, 24, 24, P.bg);
   }
 }
 
-// ---------- control panel ----------
-static const int P_ROW1 = 218, P_BTN = 256, P_VOL = 298;
-static const int V_DOTS = 17, V_PITCH = 10, V_X0 = 16;
+// ---------- control panel (right column) ----------
+static const int P_ROW1 = 30, P_BTN = 86;
+static const int V_DOTS = 12, V_PITCH = 10, V_X0 = PANEL_X + 14;
+static const int BX[3] = {PANEL_X + 26, PANEL_X + 71, PANEL_X + 116};
+
+static void panelBase() {
+  gfx::fill(PANEL_X - 6, 0, GFX_W - PANEL_X + 6, PANEL_B, P.bg);
+  gfx::fill(PANEL_X - 4, 10, 1, PANEL_B - 20, P.slot);
+}
 
 void controls(const Panel &p, uint32_t ms) {
   (void)ms;
-  if (!gfx::rowsVisible(PANEL_Y, GFX_H)) return;
-  gfx::fill(0, PANEL_Y, GFX_W, GFX_H - PANEL_Y, P.bg);
-  gfx::fill(MARGIN, PANEL_Y + 2, GFX_W - 2 * MARGIN, 1, P.slot);
+  if (!gfx::rowsVisible(0, PANEL_B)) return;
+  panelBase();
   // < target >
-  if (p.lit == 4) gfx::dot(20, P_ROW1 - 6, 14, P.slot);
-  if (p.lit == 5) gfx::dot(GFX_W - 21, P_ROW1 - 6, 14, P.slot);
-  gfx::text(F_SUB, 14, P_ROW1, "<", P.acc);
-  gfx::text(F_SUB, GFX_W - 14 - gfx::textWidth(F_SUB, ">"), P_ROW1, ">", P.acc);
-  fitted(F_META, 40, P_ROW1 - 2, p.target, P.tx, GFX_W - 80, true);
+  if (p.lit == 4) gfx::dot(PANEL_X + 10, P_ROW1 - 6, 13, P.slot);
+  if (p.lit == 5) gfx::dot(GFX_W - 12, P_ROW1 - 6, 13, P.slot);
+  gfx::text(F_SUB, PANEL_X + 5, P_ROW1, "<", P.acc);
+  gfx::text(F_SUB, GFX_W - 17, P_ROW1, ">", P.acc);
+  fitted(F_META, PANEL_X + 22, P_ROW1 - 2, p.target, P.tx, GFX_W - PANEL_X - 44, true);
   // previous | play-pause | next
-  static const int BX[3] = {44, 120, 196};
   for (int i = 0; i < 3; i++)
-    if (p.lit == i + 1) gfx::roundRect(BX[i] - 32, P_BTN - 25, 64, 50, 10, P.slot);
-  icon(IC_PREV, BX[0], P_BTN, 6, 2, P.tx);
-  icon(p.playing ? IC_PAUSE : IC_PLAY, BX[1], P_BTN, 6, 2, P.acc);
-  icon(IC_NEXT, BX[2], P_BTN, 6, 2, P.tx);
+    if (p.lit == i + 1) gfx::roundRect(BX[i] - 21, P_BTN - 25, 42, 50, 8, P.slot);
+  icon(IC_PREV, BX[0], P_BTN, 5, 2, P.tx);
+  icon(p.playing ? IC_PAUSE : IC_PLAY, BX[1], P_BTN, 5, 2, P.acc);
+  icon(IC_NEXT, BX[2], P_BTN, 5, 2, P.tx);
   // volume
-  if (p.volume < 0) { fitted(F_META, 0, P_VOL + 4, "NO VOLUME CONTROL", P.dim, GFX_W, true); return; }
+  if (p.volume < 0) { fitted(F_META, PANEL_X, VOL_Y + 4, "NO VOLUME", P.dim, GFX_W - PANEL_X, true); return; }
+  char b[16]; snprintf(b, sizeof b, "VOLUME %d", p.volume);
+  fitted(F_META, PANEL_X, VOL_Y - 16, b, P.dim, GFX_W - PANEL_X, true);
   int lit = (p.volume * V_DOTS + 50) / 100;
-  for (int i = 0; i < V_DOTS; i++) gfx::dot(V_X0 + i * V_PITCH, P_VOL, 3, i < lit ? P.tx : P.slot);
-  char b[8]; snprintf(b, sizeof b, "%d", p.volume);
-  gfx::text(F_SUB, GFX_W - MARGIN - gfx::textWidth(F_SUB, b), P_VOL + 6, b, P.tx);
+  for (int i = 0; i < V_DOTS; i++) gfx::dot(V_X0 + i * V_PITCH, VOL_Y, 3, i < lit ? P.tx : P.slot);
 }
 
 int panelHit(int x, int y, int *vol) {
-  if (y < PANEL_Y) return 0;
-  if (y < 236) return x < 64 ? 4 : x > GFX_W - 64 ? 5 : 0;
-  if (y < 280) return x < 82 ? 1 : x < 158 ? 2 : 3;
+  if (x < PANEL_X - 6 || y >= PANEL_B) return 0;
+  if (y < 52) return x < PANEL_X + 40 ? 4 : x > GFX_W - 40 ? 5 : 0;
+  if (y < 124) return x < PANEL_X + 48 ? 1 : x < PANEL_X + 94 ? 2 : 3;
   int v = (x - V_X0 + V_PITCH / 2) * 100 / (V_DOTS * V_PITCH);
-  if (x > V_X0 + V_DOTS * V_PITCH + 6) return 0;
   if (vol) *vol = v < 0 ? 0 : v > 100 ? 100 : v;
   return 6;
 }
 
-// ---------- card (key / touch feedback) ----------
+// ---------- card (key / touch feedback), over the right column ----------
 void card(const Card &c, uint32_t ms) {
   (void)ms;
-  if (!gfx::rowsVisible(PANEL_Y, GFX_H)) return;
-  gfx::fill(0, PANEL_Y, GFX_W, GFX_H - PANEL_Y, P.bg);
-  gfx::fill(MARGIN, PANEL_Y + 2, GFX_W - 2 * MARGIN, 1, P.slot);
-  int textX = c.icon ? 84 : MARGIN;
-  if (c.icon) icon(c.icon, 44, 252, 6, 2, P.acc);
-  fitted(F_META, textX, 236, c.head, P.dim, GFX_W - textX - MARGIN);
-  fitted(F_TITLE, textX, 266, c.big, P.tx, GFX_W - textX - MARGIN);
+  if (!gfx::rowsVisible(0, PANEL_B)) return;
+  panelBase();
+  int cx = PANEL_X + (GFX_W - PANEL_X) / 2, w = GFX_W - PANEL_X - 8;
+  if (c.icon) icon(c.icon, cx, 52, 6, 2, P.acc);
+  int y = c.icon ? 108 : 70;
+  if (*c.head) { fitted(F_META, PANEL_X + 4, y, c.head, P.dim, w, true); y += 32; }
+  if (gfx::textWidth(F_TITLE, c.big) <= w) fitted(F_TITLE, PANEL_X + 4, y, c.big, P.tx, w, true);
+  else wrapped(F_SUB, PANEL_X + 4, y - 6, 22, c.big, P.tx, w, 2);
   if (c.bar >= 0) {
     int lit = (c.bar * V_DOTS + 50) / 100;
-    for (int i = 0; i < V_DOTS; i++) gfx::dot(V_X0 + 18 + i * V_PITCH, P_VOL, 3, i < lit ? P.tx : P.slot);
+    for (int i = 0; i < V_DOTS; i++) gfx::dot(V_X0 + i * V_PITCH, 166, 3, i < lit ? P.tx : P.slot);
   }
 }
 
 // ---------- messages ----------
-static void qrBox(const char *payload, int cy) {
+static void qrBox(const char *payload, int cx, int cy) {
   static uint8_t buf[256];
   static char last[110] = "";
   static QRCode qr;
@@ -295,9 +367,9 @@ static void qrBox(const char *payload, int cy) {
     ok = v <= 5 && qrcode_initText(&qr, buf, v, ECC_LOW, payload) == 0;
   }
   if (!ok) return;
-  int scale = 120 / qr.size; if (scale < 2) scale = 2;
+  int scale = 128 / qr.size; if (scale < 2) scale = 2;
   int side = qr.size * scale + 12;
-  int x0 = (GFX_W - side) / 2, y0 = cy - side / 2;
+  int x0 = cx - side / 2, y0 = cy - side / 2;
   if (!gfx::rowsVisible(y0, y0 + side)) return;
   gfx::roundRect(x0, y0, side, side, 6, gfx::rgb(0xFFFFFF));
   for (int y = 0; y < qr.size; y++)
@@ -309,59 +381,124 @@ void message(const char *title, const char *line1, const char *line2, const char
   gfx::clear(P.bg);
   int lift = (ms / 900) % 2 ? 6 : 2;
   if (qr && *qr) {
-    fitted(F_TITLE, MARGIN, 44, title, P.tx, GFX_W - 2 * MARGIN, true);
-    qrBox(qr, 132);
-    fitted(F_SUB, MARGIN, 230, line1, P.tx, GFX_W - 2 * MARGIN, true);
-    fitted(F_SUB, MARGIN, 256, line2, P.dim, GFX_W - 2 * MARGIN, true);
-    mark(298, 12, 2, lift);
+    // QR on the left, the words on the right
+    qrBox(qr, 80, 120);
+    int x = 160, w = GFX_W - x - MARGIN;
+    int l = wrapped(F_TITLE, x, 62, 29, title, P.tx, w, 2);
+    int y = 62 + l * 29 + 10;
+    l = wrapped(F_SUB, x, y, 22, line1, P.tx, w, 3);
+    y += l * 22 + 4;
+    wrapped(F_SUB, x, y, 22, line2, P.dim, w, 2);
+    mark(x + w / 2, 206, 12, 2, lift);
     return;
   }
-  mark(104, 14, 3, lift + 2);
-  fitted(F_TITLE, MARGIN, 160, title, P.tx, GFX_W - 2 * MARGIN, true);
-  fitted(F_SUB, MARGIN, 196, line1, P.tx, GFX_W - 2 * MARGIN, true);
-  fitted(F_SUB, MARGIN, 222, line2, P.dim, GFX_W - 2 * MARGIN, true);
+  mark(60, 14, 3, lift + 2);
+  fitted(F_TITLE, MARGIN, 120, title, P.tx, GFX_W - 2 * MARGIN, true);
+  fitted(F_SUB, MARGIN, 156, line1, P.tx, GFX_W - 2 * MARGIN, true);
+  fitted(F_SUB, MARGIN, 182, line2, P.dim, GFX_W - 2 * MARGIN, true);
 }
 
 void logo(uint32_t ms, const char *version) {
   gfx::clear(P.bg);
   int lift = ms < 300 ? 0 : ms > 900 ? 14 : (int)((ms - 300) * 14 / 600);
-  mark(150, 16, 4, lift);
-  if (ms > 500) centered(F_TITLE, 210, "TRACK FLY", P.tx);
-  centered(F_META, 306, version, P.dim);
+  mark(100, 18, 4, lift);
+  if (ms > 500) centered(F_TITLE, 158, "TRACK FLY", P.tx);
+  centered(F_META, 226, version, P.dim);
 }
 
 void status(const char *title, const Row *rows, int n, const char *foot) {
   gfx::clear(P.bg);
-  gfx::text(F_SUB, MARGIN, 30, title, P.acc);
+  gfx::text(F_SUB, MARGIN, 28, title, P.acc);
+  gfx::fill(MARGIN, 38, GFX_W - 2 * MARGIN, 1, P.slot);
   for (int i = 0; i < n; i++) {
-    int y = 62 + i * 42;
+    int y = 66 + i * 31;
     gfx::text(F_META, MARGIN, y, rows[i].label, P.dim);
-    fitted(F_SUB, MARGIN, y + 20, rows[i].value, P.tx, GFX_W - 2 * MARGIN);
+    fitted(F_SUB, 104, y, rows[i].value, P.tx, GFX_W - 104 - MARGIN);
   }
-  fitted(F_META, MARGIN, 308, foot, P.dim, GFX_W - 2 * MARGIN, true);
+  fitted(F_META, MARGIN, 230, foot, P.dim, GFX_W - 2 * MARGIN, true);
 }
 
 void progress(const char *head, int pct) {
   gfx::clear(P.bg);
-  fitted(F_META, MARGIN, 120, head, P.dim, GFX_W - 2 * MARGIN, true);
+  fitted(F_META, MARGIN, 50, head, P.dim, GFX_W - 2 * MARGIN, true);
   char b[8];
-  if (pct < 0) { centered(F_TITLE, 180, "Starting", P.tx); return; }
+  if (pct < 0) { centered(F_TITLE, 130, "Starting", P.tx); return; }
   snprintf(b, sizeof b, "%d", pct);
   int w = gfx::textWidth(F_CLOCK, b), w2 = gfx::textWidth(F_TITLE, "%");
   int x = (GFX_W - w - w2 - 4) / 2;
-  gfx::text(F_CLOCK, x, 190, b, P.tx);
-  gfx::text(F_TITLE, x + w + 4, 190, "%", P.dim);
-  int lit = (pct * V_DOTS + 50) / 100;
-  for (int i = 0; i < V_DOTS; i++) gfx::dot(V_X0 + 18 + i * V_PITCH, 232, 3, i < lit ? P.acc : P.slot);
+  gfx::text(F_CLOCK, x, 150, b, P.tx);
+  gfx::text(F_TITLE, x + w + 4, 150, "%", P.dim);
+  int lit = (pct * ROW_DOTS + 50) / 100;
+  for (int i = 0; i < ROW_DOTS; i++) gfx::dot(ROW_X0 + i * ROW_PITCH, 196, 3, i < lit ? P.acc : P.slot);
+}
+
+// ---------- on-screen settings ----------
+static const int S_TOP = 42, S_ROW = 34, S_FOOT = 214;
+
+void settings(const SetPage &p) {
+  gfx::clear(P.bg);
+  // header: < title >
+  if (gfx::rowsVisible(0, 42)) {
+    gfx::text(F_SUB, 12, 27, "<", P.acc);
+    gfx::text(F_SUB, GFX_W - 22, 27, ">", P.acc);
+    fitted(F_SUB, 40, 27, p.title, P.tx, GFX_W - 80, true);
+    gfx::fill(MARGIN, 39, GFX_W - 2 * MARGIN, 1, P.slot);
+  }
+  for (int i = 0; i < p.n && i < SET_ROWS; i++) {
+    int y = S_TOP + i * S_ROW;
+    if (!gfx::rowsVisible(y, y + S_ROW)) continue;
+    const SetRow &r = p.rows[i];
+    if (p.lit == i) gfx::roundRect(6, y + 2, GFX_W - 12, S_ROW - 4, 6, P.slot);
+    else if (i) gfx::fill(MARGIN, y, GFX_W - 2 * MARGIN, 1, gfx::mix(P.bg, P.slot, 140));
+    int base = y + 23, right = GFX_W - 16;
+    if (r.kind == 0) {
+      gfx::text(F_META, 14, base - 1, r.label, P.dim);
+      int lw = gfx::textWidth(F_META, r.label) + 14;
+      int w = right - 14 - (lw > 96 ? lw : 96);
+      int tw = gfx::textWidth(F_SUB, r.value);
+      fitted(F_SUB, tw < w ? right - tw : right - w, base, r.value, P.tx, w);
+      continue;
+    }
+    gfx::text(F_SUB, 14, base, r.label, P.tx);
+    if (r.kind == 1) {                       // switch: a pill with a dot that moves over
+      int pw = 40, ph = 20, px = right - pw, py = y + (S_ROW - ph) / 2;
+      gfx::roundRect(px, py, pw, ph, ph / 2, r.on ? P.acc : P.slot);
+      gfx::dot(r.on ? px + pw - ph / 2 : px + ph / 2, py + ph / 2, 7, r.on ? P.tx : P.dim);
+    } else if (r.kind == 2) {
+      int lw = gfx::textWidth(F_SUB, r.label) + 30;
+      int w = right - lw;
+      int tw = gfx::textWidth(F_SUB, r.value);
+      fitted(F_SUB, tw < w ? right - tw : lw, base, r.value, P.acc, w);
+    } else {
+      int tw = gfx::textWidth(F_SUB, r.value);
+      gfx::text(F_SUB, right - tw - (*r.value ? 16 : 6), base, r.value, P.dim);
+      gfx::text(F_SUB, right - 6, base, ">", P.dim);
+    }
+  }
+  if (gfx::rowsVisible(S_FOOT, GFX_H)) {
+    // page dots: the current one orange and lifted, like the mark
+    int pitch = 14, x0 = GFX_W / 2 - (p.pages - 1) * pitch / 2;
+    for (int i = 0; i < p.pages; i++)
+      if (i == p.page) gfx::dot(x0 + i * pitch, 223, 3, P.acc);
+      else gfx::dot(x0 + i * pitch, 228, 3, P.slot);
+    gfx::text(F_META, GFX_W - 16 - gfx::textWidth(F_META, "DONE"), 232, "DONE", P.acc);
+  }
+}
+
+int settingsHit(int x, int y, int n) {
+  if (y < 40) return x < 80 ? SET_PREV : x > GFX_W - 80 ? SET_NEXT : SET_NONE;
+  if (y >= S_FOOT) return x > GFX_W - 90 ? SET_DONE : x < 90 ? SET_PREV : SET_NONE;
+  int i = (y - S_TOP) / S_ROW;
+  return i >= 0 && i < n ? i : SET_NONE;
 }
 
 void calibrate(int step, int x, int y, const char *hint) {
   gfx::clear(P.bg);
   gfx::ring(x, y, 12, 2, P.acc);
   gfx::dot(x, y, 3, P.acc);
-  centered(F_SUB, 166, hint, P.tx);
+  centered(F_SUB, 122, hint, P.tx);
   char b[16]; snprintf(b, sizeof b, "%d / 3", step + 1);
-  centered(F_META, 192, b, P.dim);
+  centered(F_META, 148, b, P.dim);
 }
 
 void blank() { gfx::clear(0); }

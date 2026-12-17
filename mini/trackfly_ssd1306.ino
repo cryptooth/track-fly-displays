@@ -23,7 +23,7 @@
  *        with a 1 MB file system for the settings)
  */
 
-#define FW_VERSION "0.1.1"
+#define FW_VERSION "0.2.0"
 #define DEVICE_KIND "ssd1306-128x64"
 
 #include <Arduino.h>
@@ -61,6 +61,7 @@ void mem(const char *where) {
 void settingsLoad() {
   prefs.begin("tfo", true);
   cfg.feed    = prefs.getString("feed", cfg.feed);
+  cfg.primary = prefs.getString("prim", cfg.primary);
   cfg.zone    = prefs.getString("zone", cfg.zone);
   cfg.source  = prefs.getString("source", cfg.source);
   cfg.name    = prefs.getString("name", String("track-fly-") + macSuffix());
@@ -88,6 +89,7 @@ void settingsLoad() {
 void settingsSave() {
   prefs.begin("tfo", false);
   prefs.putString("feed", cfg.feed);
+  prefs.putString("prim", cfg.primary);
   prefs.putString("zone", cfg.zone);
   prefs.putString("source", cfg.source);
   prefs.putString("name", cfg.name);

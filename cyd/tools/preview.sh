@@ -6,5 +6,5 @@ tools/preview/preview && python3 -c "
 import glob,os
 from PIL import Image
 for p in glob.glob('tools/preview/*.ppm'):
-    Image.open(p).resize((480,640),Image.NEAREST).save(p[:-4]+'.png'); os.remove(p)
+    Image.open(p).resize((640,480),Image.NEAREST).save(p[:-4]+'.png'); os.remove(p)
 " && echo tools/preview/*.png

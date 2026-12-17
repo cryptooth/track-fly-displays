@@ -19,8 +19,11 @@
 #define PIN_T_DO   39
 #define PIN_T_CS   33
 #define PIN_T_IRQ  36   // low while touched
-#define PIN_KEY    0    // BOOT button: play / pause
-#define PIN_KEY2   27   // optional second button to GND (CN1 connector)
+// The box's four keys, each to GND (internal pull-ups, except GPIO35: see README).
+#define PIN_K_PLAY 0    // play / pause: the BOOT button, or a key wired across it
+#define PIN_K_PREV 22   // CN1 connector
+#define PIN_K_NEXT 27   // CN1 connector
+#define PIN_K_INFO 35   // P3 connector; input-only, needs a 10k pull-up to 3V3
 #define PIN_LED_R  4    // RGB LED, active low: kept off
 #define PIN_LED_G  16
 #define PIN_LED_B  17
@@ -34,6 +37,7 @@
 // ---------- Settings (stored in NVS namespace "tft") ----------
 struct Settings {
   String feed    = "http://192.168.86.251:8765";  // Track Fly address (host:port)
+  String primary  = "";              // name of the primary Track Fly (_trackfly._tcp); empty = learn it
   String zone    = "";              // ?zone= (Roon zone), empty = none
   String source  = "";              // &source= filter, empty = auto
   String name    = "";              // mDNS name -> http://<name>.local (default track-fly-<mac4>)
@@ -134,7 +138,16 @@ bool feedTake(NowPlaying &out, uint32_t &rev);
 uint32_t feedRevision();
 struct Target { String label, source, zone; };
 int  feedTargets(Target *out, int max);
-bool feedTakeDiscovered(String &base);
+// Which Track Fly to read: the primary (cfg.primary at cfg.feed) or, while it is away, a backup.
+struct TfFound { String name, base; };          // one Track Fly seen on the LAN
+struct Pick { bool has = false, clearBackup = false; String feed, primary, backup, backupName, toast; };   // a search's verdict
+String feedSaved();                             // the primary's address, "http://host:port"
+String feedBackupName();                        // the Track Fly filling in; "" = on the primary
+int  feedFound(TfFound *out, int max);          // what the last search found
+void feedSearch();                              // search the LAN now (web page)
+bool feedSearching();
+void feedApplyDiscovery();                      // loop task: apply what a search decided
+void feedChosen(const String &addr, const String &primary, bool hasPrimary);   // loop task
 bool newsTake(String &text, uint32_t &rev);   // headlines as one line; rev changes when they do
 String newsStatus();                          // for the web page
 void newsRefresh();                           // read the feed again now (settings saved)
@@ -143,9 +156,14 @@ struct CtrlMsg { char action[12]; int value; };   // one queued /control request
 bool feedControlFailed();        // a key's command did not reach Track Fly (clears it)
 void feedControl(const char *action, int value = -1);
 
-// ---------- keys.ino (BOOT = GPIO0, optional GPIO27) ----------
+// ---------- keys.ino (the box's four keys) ----------
 void keysBegin();
 void keysLoop();
+void uiInfoToggle();             // i key: device info / settings on / off
+bool uiSettingsKey(int dir);     // next / previous while the settings are open: turn the page
+void uiVolumeStep(int dir);      // hold next / previous: volume +/- (card)
+void uiVolumeDone();             // key let go: send the volume now
+void uiNextTarget();             // hold i: follow the next player / zone
 
 // ---------- update.ino ----------
 void updateBegin();

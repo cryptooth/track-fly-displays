@@ -19,11 +19,12 @@
  *        1.9 MB app slots for OTA)
  */
 
-#define FW_VERSION "0.1.1"
+#define FW_VERSION "0.3.0"
 
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_mac.h>
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <ESPmDNS.h>
@@ -42,7 +43,8 @@ DNSServer dnsServer;
 // Last 4 hex digits of the WiFi MAC, e.g. 10:20:ba:3d:30:68 -> "3068"
 String macSuffix() {
   uint8_t m[6];
-  WiFi.macAddress(m);
+  // From eFuse: WiFi.macAddress() gives 00:00:.. until the WiFi driver is up.
+  esp_read_mac(m, ESP_MAC_WIFI_STA);
   char b[5];
   snprintf(b, sizeof b, "%02x%02x", m[4], m[5]);
   return b;
@@ -51,9 +53,11 @@ String macSuffix() {
 void settingsLoad() {
   prefs.begin("tft", true);
   cfg.feed    = prefs.getString("feed", cfg.feed);
+  cfg.primary = prefs.getString("prim", cfg.primary);
   cfg.zone    = prefs.getString("zone", cfg.zone);
   cfg.source  = prefs.getString("source", cfg.source);
   cfg.name    = prefs.getString("name", String("track-fly-") + macSuffix());
+  if (cfg.name == "track-fly-0000") cfg.name = String("track-fly-") + macSuffix();   // saved by the MAC bug
   cfg.webPass = prefs.getString("wpass", cfg.webPass);
   cfg.tz      = prefs.getInt("tz", cfg.tz);
   cfg.tzp     = prefs.getString("tzp", cfg.tzp);
@@ -75,7 +79,7 @@ void settingsLoad() {
   cfg.gam     = min<uint8_t>(prefs.getUChar("gam", cfg.gam), 2);
   cfg.inv     = prefs.getBool("inv", cfg.inv);
   cfg.bgr     = prefs.getBool("bgr", cfg.bgr);
-  cfg.tCal    = prefs.getBool("tcal", cfg.tCal);
+  cfg.tCal    = prefs.getBool("tcalL", cfg.tCal);   // landscape (0.2.0+): calibrate again
   cfg.tSwap   = prefs.getBool("tswap", cfg.tSwap);
   cfg.tx0 = prefs.getShort("tx0", cfg.tx0); cfg.tx1 = prefs.getShort("tx1", cfg.tx1);
   cfg.ty0 = prefs.getShort("ty0", cfg.ty0); cfg.ty1 = prefs.getShort("ty1", cfg.ty1);
@@ -86,6 +90,7 @@ void settingsLoad() {
 void settingsSave() {
   prefs.begin("tft", false);
   prefs.putString("feed", cfg.feed);
+  prefs.putString("prim", cfg.primary);
   prefs.putString("zone", cfg.zone);
   prefs.putString("source", cfg.source);
   prefs.putString("name", cfg.name);
@@ -110,7 +115,7 @@ void settingsSave() {
   prefs.putUChar("gam", cfg.gam);
   prefs.putBool("inv", cfg.inv);
   prefs.putBool("bgr", cfg.bgr);
-  prefs.putBool("tcal", cfg.tCal);
+  prefs.putBool("tcalL", cfg.tCal);
   prefs.putBool("tswap", cfg.tSwap);
   prefs.putShort("tx0", cfg.tx0); prefs.putShort("tx1", cfg.tx1);
   prefs.putShort("ty0", cfg.ty0); prefs.putShort("ty1", cfg.ty1);

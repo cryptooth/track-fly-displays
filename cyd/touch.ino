@@ -64,28 +64,28 @@ bool touchRead(int &x, int &y) {
   int rx, ry;
   if (!touchRaw(rx, ry)) return false;
   if (cfg.tSwap) { int t = rx; rx = ry; ry = t; }
-  x = (int)((rx - cfg.tx0) * 240.0f / (cfg.tx1 - cfg.tx0));
-  y = (int)((ry - cfg.ty0) * 320.0f / (cfg.ty1 - cfg.ty0));
-  if (cfg.flip) { x = 239 - x; y = 319 - y; }
-  x = constrain(x, 0, 239); y = constrain(y, 0, 319);
+  x = (int)((rx - cfg.tx0) * (float)GFX_W / (cfg.tx1 - cfg.tx0));
+  y = (int)((ry - cfg.ty0) * (float)GFX_H / (cfg.ty1 - cfg.ty0));
+  if (cfg.flip) { x = GFX_W - 1 - x; y = GFX_H - 1 - y; }
+  x = constrain(x, 0, GFX_W - 1); y = constrain(y, 0, GFX_H - 1);
   return true;
 }
 
-// Calibration from three taps: top-left (20,20), top-right (220,20), bottom-left (20,300),
+// Calibration from three taps: top-left (20,20), top-right (GFX_W-20,20), bottom-left (20,GFX_H-20),
 // given as raw readings. Works out which raw axis is the screen's x, and the scale.
 bool touchCalibrate(const int rx[3], const int ry[3]) {
   int dxx = abs(rx[1] - rx[0]), dxy = abs(ry[1] - ry[0]);   // moving right along the top
   bool swap = dxy > dxx;
   float ax[3], ay[3];
   for (int i = 0; i < 3; i++) { ax[i] = swap ? ry[i] : rx[i]; ay[i] = swap ? rx[i] : ry[i]; }
-  // raw per pixel along x (TL -> TR, 200 px) and y (TL -> BL, 280 px)
-  float kx = (ax[1] - ax[0]) / 200.0f, ky = (ay[2] - ay[0]) / 280.0f;
+  // raw per pixel along x (TL -> TR) and y (TL -> BL)
+  float kx = (ax[1] - ax[0]) / (float)(GFX_W - 40), ky = (ay[2] - ay[0]) / (float)(GFX_H - 40);
   if (fabsf(kx) < 5 || fabsf(ky) < 5) return false;          // taps too close together: try again
   // The screen may be flipped (180) while calibrating: undo it so the stored map is for 0.
   float x0 = ax[0] - 20 * kx, y0 = ay[0] - 20 * ky;
   cfg.tSwap = swap;
-  cfg.tx0 = x0; cfg.tx1 = x0 + 240 * kx;
-  cfg.ty0 = y0; cfg.ty1 = y0 + 320 * ky;
+  cfg.tx0 = x0; cfg.tx1 = x0 + GFX_W * kx;
+  cfg.ty0 = y0; cfg.ty1 = y0 + GFX_H * ky;
   if (cfg.flip) { int t = cfg.tx0; cfg.tx0 = cfg.tx1; cfg.tx1 = t; t = cfg.ty0; cfg.ty0 = cfg.ty1; cfg.ty1 = t; }
   return true;
 }

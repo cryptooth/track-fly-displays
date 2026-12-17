@@ -143,7 +143,9 @@ int fitBytes(const Font &f, const char *s, int w, bool atSpace) {
     w16 = nw; p = q;
   }
   if (!*p) return p - s;                          // all of it fits
-  if (atSpace && lastSpace && lastSpace - s > (p - s) / 2) return lastSpace - s;
+  if (atSpace && *p == ' ') return p - s;         // the line ends right at a word's end
+  // break at the last space unless that leaves the line under a third full (narrow columns)
+  if (atSpace && lastSpace && lastSpace - s >= (p - s) / 3) return lastSpace - s;
   return p - s;
 }
 

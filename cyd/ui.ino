@@ -1,11 +1,12 @@
 // What is on screen and what a touch does. Drawing is in screens.cpp; this file picks
 // the screen, feeds it, and sends it band by band (tft.ino).
 //
+// Landscape 320x240 (the CYD lying in its box, four keys around it: keys.ino).
 // Touch:
-//   tap                 opens the control panel over the lower part (the cover stays):
+//   tap                 opens the control panel over the right column (the cover stays):
 //                         < what to follow >, previous | play/pause | next, volume dots
 //   tap on the panel     the button; drag along the volume dots to set it (sent on release)
-//   tap above the panel  closes it; it also closes 6 s after the last touch
+//   tap beside the panel closes it; it also closes 6 s after the last touch
 //   hold 1.5 s           device info (WiFi, address, Track Fly); a tap closes it
 // A touch on a dark screen only lights it.
 #include <time.h>
@@ -27,7 +28,11 @@ static String trackKey;
 static bool screenLit = false;
 static bool nightDim = false;
 static uint32_t idleSince = 0;
-static uint32_t infoUntil = 0;
+static uint32_t infoUntil = 0;       // on-screen settings open until then
+static int setPage = 0, setLit = -1, setArmed = -1;
+static uint32_t setLitUntil = 0, setArmedUntil = 0;
+#define SET_PAGES 5
+#define SET_OPEN_MS 30000
 static uint32_t peekUntil = 0;       // a touch / key lit a dark screen until then
 static uint32_t lastTouchAt = 0;
 static String newsText;
@@ -49,7 +54,7 @@ static int calStep = -1;             // -1 off, 0..2 the target being shown
 static bool calAuto = false;         // first start: give up quietly after a while
 static uint32_t calSince = 0;
 static int calRx[3], calRy[3];
-static const int CAL_X[3] = {20, 220, 20}, CAL_Y[3] = {20, 20, 300};
+static const int CAL_X[3] = {20, GFX_W - 20, 20}, CAL_Y[3] = {20, 20, GFX_H - 20};
 
 #define CTRL_LOCK_MS 400
 #define CTRL_OPEN_MS 6000
@@ -178,6 +183,9 @@ struct Frame {
   screens::Panel panel;
   screens::Card card;
   screens::Row rows[5];
+  String sv[screens::SET_ROWS];
+  screens::SetRow srows[screens::SET_ROWS];
+  screens::SetPage spage;
   enum { F_PROG, F_CAL, F_MSG, F_INFO, F_NOW, F_CLOCK } kind;
   bool ctrl = false, showCard = false;
 };
@@ -193,17 +201,9 @@ static void prepare(uint32_t now) {
   if (msgMode) { fr.kind = Frame::F_MSG; return; }
   if (infoUntil) {
     fr.kind = Frame::F_INFO;
-    fr.a = wifiReady() ? WiFi.SSID() + " \xC2\xB7 " + String(WiFi.RSSI()) + " dBm" : String("offline");
-    fr.b = cfg.name + ".local";
-    fr.c = wifiReady() ? WiFi.localIP().toString() : String("-");
-    fr.d = feedBase(); fr.d.replace("http://", "");
-    fr.e = targetLabel();
-    fr.f = "v" FW_VERSION " \xC2\xB7 TAP TO CLOSE";
-    fr.rows[0] = {"WIFI", fr.a.c_str()};
-    fr.rows[1] = {"ADDRESS", fr.b.c_str()};
-    fr.rows[2] = {"IP", fr.c.c_str()};
-    fr.rows[3] = {"TRACK FLY", fr.d.c_str()};
-    fr.rows[4] = {"FOLLOWING", fr.e.c_str()};
+    if (setLitUntil && now >= setLitUntil) { setLitUntil = 0; setLit = -1; }
+    if (setArmedUntil && now >= setArmedUntil) { setArmedUntil = 0; setArmed = -1; }
+    buildPage(now);
     return;
   }
   bool lower = !ctrlOpen && !cardUntil;
@@ -226,6 +226,10 @@ static void prepare(uint32_t now) {
     v.album = (cfg.show & SHOW_ALBUM) ? cur.album.c_str() : "";
     v.metaL = fr.b.c_str();
     v.elapsed = fr.c.c_str(); v.total = fr.d.c_str();
+    struct tm lt;
+    fr.g = "";
+    if ((cfg.show & SHOW_CLOCK) && localNow(lt)) { char hm[8]; strftime(hm, sizeof hm, "%H:%M", &lt); fr.g = hm; }
+    v.clock = fr.g.c_str();
     v.playing = cur.state == "playing";
     v.progress = cur.duration > 0 ? pos / cur.duration : -1;
     v.dots = cfg.show & SHOW_DOTS;
@@ -274,7 +278,7 @@ static void paint(uint32_t now, const uint16_t *art) {
       return;
     }
     case Frame::F_MSG: screens::message(msgTitle.c_str(), msgL1.c_str(), msgL2.c_str(), msgQr.c_str(), now); return;
-    case Frame::F_INFO: screens::status("Track Fly display", fr.rows, 5, fr.f.c_str()); return;
+    case Frame::F_INFO: screens::settings(fr.spage); return;
     case Frame::F_NOW: fr.now.artPx = art; screens::nowPlaying(fr.now, now); break;
     case Frame::F_CLOCK: screens::clock(fr.clk, now); break;
   }
@@ -343,6 +347,164 @@ bool uiKeyWake() {
   return false;
 }
 
+// ---------- the box's keys (keys.ino) ----------
+static uint32_t volSendAt = 0;
+
+void uiInfoToggle() {
+  if (msgMode || progMode || calStep >= 0) return;
+  ctrlOpen = false;
+  if (infoUntil) { infoUntil = 0; return; }
+  setPage = 0; setArmed = -1; infoUntil = millis() + SET_OPEN_MS;
+}
+
+// next / previous while the settings are open: turn the page (true = the key is used up)
+bool uiSettingsKey(int dir) {
+  if (!infoUntil) return false;
+  setPage = (setPage + dir + SET_PAGES) % SET_PAGES;
+  setArmed = -1; infoUntil = millis() + SET_OPEN_MS;
+  return true;
+}
+
+// Hold next / previous: volume up / down a step at a time, shown on a card, sent to
+// Track Fly at most every 300 ms (and once more when the key is let go).
+void uiVolumeStep(int dir) {
+  uint32_t t = millis();
+  int base = (volPending >= 0 && t < volPendingUntil) ? volPending : cur.volume;
+  if (base < 0) { uiCard(screens::IC_VOLUME, "VOLUME", "No volume control", -1, 1500); return; }
+  int v = constrain(base + dir * 2, 0, 100);
+  volPending = v; volPendingUntil = t + 3000;
+  if (!volSendAt) volSendAt = t + 300;
+  uiCard(screens::IC_VOLUME, "VOLUME", String(v), v, 1500);
+}
+void uiVolumeDone() { if (volPending >= 0 && volSendAt) volSendAt = millis(); }
+
+// Hold i: follow the next player / Roon zone (Auto first).
+void uiNextTarget() {
+  stepTarget(1);
+  String l = targetLabel();
+  uiCard(screens::IC_ZONE, "FOLLOWING", l, -1, 2200);
+}
+
+// ---------- on-screen settings (hold the screen 1.5 s, or the i key) ----------
+// Page 0 is the device info; the others hold the web page's everyday settings. A row is
+// changed by a tap; restart / WiFi setup want a second tap within 3 s.
+static const char *const THEMES[4] = {"Track Fly", "Green", "Amber", "White"};
+static const char *const BRIGHT[4] = {"25%", "50%", "75%", "100%"};
+static const char *const SPEEDS[4] = {"Slow", "Normal", "Fast", "Off"};
+
+static void buildPage(uint32_t now) {
+  (void)now;
+  screens::SetRow *r = fr.srows;
+  String *v = fr.sv;
+  for (int i = 0; i < screens::SET_ROWS; i++) { r[i] = screens::SetRow(); v[i] = ""; }
+  auto sw = [&](int i, const char *label, bool on) { r[i].label = label; r[i].kind = 1; r[i].on = on; };
+  auto ch = [&](int i, const char *label, const String &val) { v[i] = val; r[i].label = label; r[i].kind = 2; r[i].value = v[i].c_str(); };
+  auto act = [&](int i, const char *label, const String &val) {
+    v[i] = setArmed == i ? String("Tap again") : val; r[i].label = label; r[i].kind = 3; r[i].value = v[i].c_str();
+  };
+  auto inf = [&](int i, const char *label, const String &val) { v[i] = val; r[i].label = label; r[i].kind = 0; r[i].value = v[i].c_str(); };
+  int n = 0;
+  const char *title = "";
+  switch (setPage) {
+    case 0: {
+      title = "Track Fly display";
+      inf(0, "WIFI", wifiReady() ? WiFi.SSID() + " \xC2\xB7 " + String(WiFi.RSSI()) + " dBm" : String("offline"));
+      inf(1, "ADDRESS", cfg.name + ".local");
+      inf(2, "IP", wifiReady() ? WiFi.localIP().toString() : String("-"));
+      String fb = feedBase(); fb.replace("http://", "");
+      inf(3, "TRACK FLY", fb);
+      ch(4, "Follow", targetLabel());
+      n = 5; break;
+    }
+    case 1:
+      title = "Screen";
+      ch(0, "Brightness", BRIGHT[cfg.bright > 3 ? 3 : cfg.bright]);
+      ch(1, "Colours", THEMES[cfg.theme > 3 ? 0 : cfg.theme]);
+      sw(2, "Album cover", cfg.art);
+      sw(3, "Upside down", cfg.flip);
+      act(4, "Calibrate touch", "");
+      n = 5; break;
+    case 2:
+      title = "Show while playing";
+      sw(0, "Source", cfg.show & SHOW_SOURCE);
+      sw(1, "Roon zone", cfg.show & SHOW_ZONE);
+      sw(2, "Place in album", cfg.show & SHOW_POS);
+      sw(3, "Times", cfg.show & SHOW_TIME);
+      sw(4, "Dot row", cfg.show & SHOW_DOTS);
+      n = 5; break;
+    case 3: {
+      title = "When idle";
+      sw(0, "Clock", cfg.show & SHOW_CLOCK);
+      if (cfg.newsUrl.length()) sw(1, "Headlines", cfg.newsOn);
+      else inf(1, "HEADLINES", "set a feed on the web page");
+      ch(2, "Scroll speed", SPEEDS[cfg.speed > 3 ? 1 : cfg.speed]);
+      char nt[24];
+      snprintf(nt, sizeof nt, "Night %02d-%02d", cfg.nightFrom / 60, cfg.nightTo / 60);
+      fr.e = nt;                                  // kept for the frame
+      sw(3, fr.e.c_str(), cfg.night);
+      ch(4, "At night", cfg.nightMode ? "Screen off" : "Dim");
+      n = 5; break;
+    }
+    default: {
+      title = "Device";
+      String latest = updateLatest();
+      inf(0, "FIRMWARE", "v" FW_VERSION + (latest.length() && latest != FW_VERSION ? " \xC2\xB7 " + latest + " out" : String("")));
+      sw(1, "Auto update", cfg.autoUpdate);
+      act(2, "Check for update", "");
+      act(3, "WiFi setup", "");
+      act(4, "Restart", "");
+      n = 5; break;
+    }
+  }
+  fr.spage.title = title;
+  fr.spage.rows = r;
+  fr.spage.n = n;
+  fr.spage.page = setPage;
+  fr.spage.pages = SET_PAGES;
+  fr.spage.lit = setLit;
+}
+
+static bool armed(int row) {
+  if (setArmed == row && millis() < setArmedUntil) { setArmed = -1; return true; }
+  setArmed = row; setArmedUntil = millis() + 3000;
+  return false;
+}
+
+static void settingsTap(int hit) {
+  if (hit == screens::SET_DONE) { infoUntil = 0; return; }
+  if (hit == screens::SET_PREV || hit == screens::SET_NEXT) {
+    setPage = (setPage + (hit == screens::SET_NEXT ? 1 : -1) + SET_PAGES) % SET_PAGES; setArmed = -1;
+    return;
+  }
+  if (hit < 0) return;
+  setLit = hit; setLitUntil = millis() + 200;
+  bool save = true;
+  switch (setPage * 10 + hit) {
+    case 4: stepTarget(1); save = false; break;                           // saves itself
+    case 10: cfg.bright = (cfg.bright + 1) % 4; uiApplySettings(); break;
+    case 11: cfg.theme = (cfg.theme + 1) % 4; uiApplySettings(); break;
+    case 12: cfg.art = !cfg.art; break;
+    case 13: cfg.flip = !cfg.flip; uiApplySettings(); break;
+    case 14: save = false; infoUntil = 0; uiCalibrate(false); break;
+    case 20: cfg.show ^= SHOW_SOURCE; break;
+    case 21: cfg.show ^= SHOW_ZONE; break;
+    case 22: cfg.show ^= SHOW_POS; break;
+    case 23: cfg.show ^= SHOW_TIME; break;
+    case 24: cfg.show ^= SHOW_DOTS; break;
+    case 30: cfg.show ^= SHOW_CLOCK; break;
+    case 31: if (cfg.newsUrl.length()) { cfg.newsOn = !cfg.newsOn; newsRefresh(); } else save = false; break;
+    case 32: cfg.speed = (cfg.speed + 1) % 4; break;
+    case 33: cfg.night = !cfg.night; break;
+    case 34: cfg.nightMode ^= 1; break;
+    case 41: cfg.autoUpdate = !cfg.autoUpdate; break;
+    case 42: save = false; updateCheckNow(); uiToast("Checking for updates", 2000); break;
+    case 43: save = false; if (armed(3)) { infoUntil = 0; netStartSetup(); } break;
+    case 44: save = false; if (armed(4)) { uiMessage("Restarting"); uiDrawNow(); delay(300); ESP.restart(); } break;
+    default: save = false; break;
+  }
+  if (save) settingsSave();
+}
+
 // ---------- touch ----------
 static void openCtrl() {
   ctrlOpen = true; cardUntil = 0;
@@ -379,14 +541,14 @@ static void touchLoop() {
     if (swallow) return;
     if (volDrag) {
       int v;
-      if (screens::panelHit(x, max(y, 290), &v) == 6) { volPending = v; volPendingUntil = t + 3000; }
+      if (screens::panelHit(x, screens::VOL_Y, &v) == 6) { volPending = v; volPendingUntil = t + 3000; }
       ctrlUntil = t + CTRL_OPEN_MS;
       return;
     }
     if (!ctrlOpen && !infoUntil && !longFired && !msgMode && t - pressAt >= HOLD_MS &&
         abs(x - px0) < HOLD_SLOP && abs(y - py0) < HOLD_SLOP) {
       longFired = true;
-      infoUntil = t + 20000;
+      setPage = 0; setArmed = -1; infoUntil = t + SET_OPEN_MS;
     }
     return;
   }
@@ -399,15 +561,25 @@ static void touchLoop() {
       if (volPending >= 0) { feedControl("volume", volPending); volPendingUntil = t + 2500; }
       return;
     }
+    if (infoUntil) {
+      infoUntil = t + SET_OPEN_MS;
+      int dx = pxl - px0, dy = pyl - py0;
+      if (held < 900 && abs(dx) > 50 && abs(dy) < 45) {          // swipe: turn the page
+        setPage = (setPage + (dx < 0 ? 1 : -1) + SET_PAGES) % SET_PAGES; setArmed = -1;
+        return;
+      }
+      if (held < TAP_MIN_MS || held > TAP_MAX_MS) return;
+      settingsTap(screens::settingsHit(pxl, pyl, fr.spage.n));
+      return;
+    }
     if (held < TAP_MIN_MS || held > TAP_MAX_MS) return;
-    if (infoUntil) { infoUntil = 0; return; }
     if (msgMode) return;
     if (!ctrlOpen) { openCtrl(); return; }
     if (pressAt - ctrlOpenedAt < CTRL_LOCK_MS) return;   // a shaky double tap
     ctrlUntil = t + CTRL_OPEN_MS;
     int v = -1;
     switch (screens::panelHit(pxl, pyl, &v)) {
-      case 0: ctrlOpen = false; break;                  // above the panel: close
+      case 0: ctrlOpen = false; break;                  // beside the panel: close
       case 1: feedControl("prev"); litButton(1); break;
       case 2: feedControl("playpause"); litButton(2); break;
       case 3: feedControl("next"); litButton(3); break;
@@ -435,7 +607,8 @@ void uiLoop() {
   { String s; uint32_t r; if (newsTake(s, r) && r != newsRev) { newsRev = r; newsText = s; } }
   bool playing = !msgMode && playMode();
   updateLoop(!playMode());
-  if (feedControlFailed()) uiCard(screens::IC_WARN, "TOUCH", "Track Fly not reachable", -1, 2500);
+  if (feedControlFailed()) uiCard(screens::IC_WARN, "", "Track Fly not reachable", -1, 2500);
+  if (volPending >= 0 && volSendAt && millis() >= volSendAt) { volSendAt = 0; feedControl("volume", volPending); }
   touchLoop();
   if (ctrlOpen && millis() > ctrlUntil) ctrlOpen = false;
   if (calStep >= 0 && calAuto && millis() - calSince > 20000) {
